@@ -1,0 +1,15 @@
+{
+  "name": "scrapling-adapter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Turns SerpBear SERP requests into Scrapling MCP browser fetches of Google Search",
+  "type": "module",
+  "main": "server.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
