@@ -35,9 +35,11 @@ async function resetClient() {
 // One Google fetch at a time, with a small gap, so the Scrapling instance is not flooded.
 let chain = Promise.resolve();
 let lastRun = 0;
+const JITTER_MS = parseInt(process.env.JITTER_MS || '0', 10);
 function enqueue(task) {
   const run = chain.then(async () => {
-    const wait = lastRun + MIN_GAP_MS - Date.now();
+    // Random extra spacing so the search rhythm looks less like a bot.
+    const wait = lastRun + MIN_GAP_MS + Math.floor(Math.random() * JITTER_MS) - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     try { return await task(); } finally { lastRun = Date.now(); }
   });
@@ -70,10 +72,21 @@ async function callFetch(args) {
   return parseToolResult(result);
 }
 
-async function fetchSerp({ q, gl, hl, start, device }) {
+// After a Google block, stop sending searches for a while instead of hitting a blocked IP.
+const BLOCK_COOLDOWN_MS = parseInt(process.env.BLOCK_COOLDOWN_MS || '1800000', 10);
+let blockedUntil = 0;
+
+async function fetchSerp({ q, gl, hl, start, device, uule }) {
+  if (Date.now() < blockedUntil) {
+    const mins = Math.ceil((blockedUntil - Date.now()) / 60000);
+    const err = new Error(`Cooling down after a Google block (${mins} min left)`);
+    err.code = 429;
+    throw err;
+  }
   const params = new URLSearchParams({ q, gl, hl, pws: '0' });
   if (start > 0) params.set('start', String(start));
-  const url = `https://www.google.com/search?${params.toString()}`;
+  // uule goes in raw: Google expects the literal "w+CAIQICI..." form.
+  const url = `https://www.google.com/search?${params.toString()}${uule ? `&uule=${uule}` : ''}`;
   const base = {
     url,
     extraction_type: 'html',
@@ -96,6 +109,7 @@ async function fetchSerp({ q, gl, hl, start, device }) {
       const full = await callFetch(base);
       const lower = (full.html || '').toLowerCase();
       if (lower.includes('unusual traffic') || lower.includes('/sorry/') || lower.includes('captcha')) {
+        blockedUntil = Date.now() + BLOCK_COOLDOWN_MS;
         const err = new Error('Google blocked this request (CAPTCHA / unusual traffic)');
         err.code = 429;
         throw err;
@@ -128,10 +142,17 @@ const server = http.createServer(async (req, res) => {
   const hl = (u.searchParams.get('hl') || 'en').toLowerCase().slice(0, 5);
   const start = Math.max(0, Math.min(90, parseInt(u.searchParams.get('start') || '0', 10) || 0));
   const device = u.searchParams.get('device') === 'mobile' ? 'mobile' : 'desktop';
+  const uuleRaw = u.searchParams.get('uule') || '';
+  const uule = /^[A-Za-z0-9+/=_-]{8,200}$/.test(uuleRaw) ? uuleRaw : '';
+
+  if (Date.now() < blockedUntil) {
+    const mins = Math.ceil((blockedUntil - Date.now()) / 60000);
+    return send(res, 429, { error: `Cooling down after a Google block (${mins} min left)` });
+  }
 
   const t0 = Date.now();
   try {
-    const html = await enqueue(() => fetchSerp({ q, gl, hl, start, device }));
+    const html = await enqueue(() => fetchSerp({ q, gl, hl, start, device, uule }));
     console.log(`[serp] ok q="${q}" gl=${gl} start=${start} ${device} ${Date.now() - t0}ms ${html.length}b`);
     return send(res, 200, { data: html });
   } catch (e) {

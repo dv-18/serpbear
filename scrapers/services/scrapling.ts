@@ -1,5 +1,21 @@
 import * as cheerio from 'cheerio';
 
+// Google location names (geotarget canonical names) for the GCC markets. Sent as `uule` so results
+// match a searcher in that market rather than the Scrapling server's own location.
+const LOCATIONS: Record<string, string> = {
+   AE: 'Dubai,Dubai,United Arab Emirates',
+   SA: 'Riyadh,Riyadh Province,Saudi Arabia',
+   QA: 'Doha,Qatar',
+   KW: 'Kuwait',
+   BH: 'Bahrain',
+   OM: 'Oman',
+};
+const UULE_KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const toUule = (name: string): string => {
+   if (!name || name.length >= UULE_KEYS.length) return '';
+   return `w+CAIQICI${UULE_KEYS[name.length]}${Buffer.from(name, 'utf8').toString('base64')}`;
+};
+
 /**
  * Scrapling (self-hosted) scraper.
  * Calls the scrapling-adapter service, which renders Google Search through the Scrapling MCP
@@ -30,6 +46,8 @@ const scrapling:ScraperSettings = {
          start: String(p.start || 0),
          device: keyword.device === 'mobile' ? 'mobile' : 'desktop',
       });
+      const uule = toUule(LOCATIONS[country] || '');
+      if (uule) params.set('uule', uule);
       return `${base}/serp?${params.toString()}`;
    },
    serpExtractor: (content) => {
