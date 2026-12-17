@@ -38,29 +38,49 @@ const scrapling:ScraperSettings = {
       const seen = new Set<string>();
       let lastPosition = 0;
 
-      const push = (title: string, href: string | undefined) => {
-         if (!title || !href) return;
-         let url = href;
-         // Unwrap /url?q= redirects
-         if (url.startsWith('/url?')) {
-            const q = new URLSearchParams(url.slice(5)).get('q');
-            url = q || '';
+      // Google now hides result links behind encoded /goto?url=... redirects. The visible citation
+      // ("https://www.cavo.ae › collections › vinyl-records-dubai") still shows the site, so rebuild
+      // the URL from it: origin always, path only when every breadcrumb part looks like a real slug.
+      const urlFromCite = (cite: string): string => {
+         const text = cite.replace(/\s+/g, ' ').trim();
+         const m = text.match(/^(https?:\/\/[^\s›]+)(.*)$/);
+         if (!m) return '';
+         const origin = m[1].replace(/\/+$/, '');
+         const parts = m[2].split('›').map((s) => s.trim()).filter(Boolean);
+         const slugLike = parts.length > 0
+            && parts.every((p) => /^[a-z0-9._~%-]+$/.test(p) && !p.includes('..') && !p.includes('…'));
+         return slugLike ? `${origin}/${parts.join('/')}` : `${origin}/`;
+      };
+
+      const resolveUrl = (href: string, el: any): string => {
+         if (/^https?:\/\//.test(href) && !/^https?:\/\/(www\.)?google\./.test(href)) return href;
+         if (href.startsWith('/url?')) {
+            const q = new URLSearchParams(href.slice(5)).get('q') || '';
+            if (/^https?:\/\//.test(q)) return q;
          }
-         if (!url.startsWith('http') || url.includes('google.com/search') || seen.has(url)) return;
-         seen.add(url);
+         return urlFromCite($(el).find('cite').first().text());
+      };
+
+      const push = (title: string, href: string | undefined, el: any) => {
+         if (!title || !href) return;
+         const key = href; // dedupe on the raw link, so two pages of one site both count
+         if (seen.has(key)) return;
+         seen.add(key);
          lastPosition += 1;
-         extractedResult.push({ title: title.trim(), url, position: lastPosition });
+         // A result with no readable site (e.g. a social profile card) still takes its position.
+         extractedResult.push({ title: title.trim(), url: resolveUrl(href, el), position: lastPosition });
       };
 
       // Organic results live in #rso; ads are in #tads/#bottomads and are skipped.
       $('#rso a:has(h3)').each((_, el) => {
-         push($(el).find('h3').first().text(), $(el).attr('href'));
+         push($(el).find('h3').first().text(), $(el).attr('href'), el);
       });
 
       // Newer layouts: headings without h3
       if (extractedResult.length === 0) {
          $('#rso [role="heading"]').each((_, el) => {
-            push($(el).text(), $(el).closest('a').attr('href'));
+            const a = $(el).closest('a');
+            push($(el).text(), a.attr('href'), a.get(0));
          });
       }
 
